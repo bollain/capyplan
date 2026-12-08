@@ -1,3 +1,4 @@
+import { createHash, randomInt } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
     ClientMessageSchema,
@@ -86,7 +87,7 @@ export function startServer(port: number = 3001): WebSocketServer {
 
 // Extended types for server-side state
 interface ServerParticipant {
-    id: string; // This is the clientId
+    id: string; // Inclined uses a public identifier derived from the private client ID
     name: string;
     emoji?: string;
     isSpectator: boolean;
@@ -124,6 +125,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
 // Removed top-level setup which is now in startServer
 
+const aliasAdjectives = ['Waffle', 'Disco', 'Cosmic', 'Turbo', 'Sleepy', 'Spicy'];
+const aliasAnimals = ['Capybara', 'Axolotl', 'Penguin', 'Otter', 'Llama', 'Raccoon'];
+const aliases = aliasAdjectives.flatMap(adjective => aliasAnimals.map(animal => `${adjective} ${animal}`));
+
+function assignAlias(participants: ServerParticipant[]): string {
+    const used = new Set(participants.map(participant => participant.name));
+    const available = aliases.filter(alias => !used.has(alias));
+    if (available.length) return available[randomInt(available.length)];
+
+    let number = 2;
+    while (used.has(`Cosmic Capybara ${number}`)) number++;
+    return `Cosmic Capybara ${number}`;
+}
+
 function handleMessage(ws: WebSocket, message: ClientMessage) {
     const socketState = socketMap.get(ws);
     if (!socketState) return;
@@ -133,17 +148,33 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             const { roomId, roomName, name, emoji, clientId, isSpectator, estimationMode, deck } = message;
 
             let room = rooms.get(roomId);
+            const mode = room?.estimationMode ?? estimationMode ?? EstimationMode.PERT;
+            const inclined = mode === EstimationMode.INCLINED;
+
+            if (inclined !== (estimationMode === EstimationMode.INCLINED)) {
+                sendError(ws, 'ROOM_MODE_MISMATCH', 'Use the invite link for this room.');
+                return;
+            }
+            if (!inclined && name === undefined) {
+                sendError(ws, 'NAME_REQUIRED', 'A name is required to join this room.');
+                return;
+            }
+
+            const participantId = inclined
+                ? createHash('sha256').update(JSON.stringify([roomId, clientId])).digest('hex')
+                : clientId;
+
             if (!room) {
                 // Create new room
                 room = {
                     roomId,
                     roomName: roomName, // Store optional roomName
-                    leaderId: clientId, // Use clientId as leaderId
+                    leaderId: participantId,
                     participants: [],
                     activeSockets: new Set(),
                     phase: RoomPhase.VOTING,
-                    estimationMode: estimationMode || EstimationMode.PERT,
-                    availableEstimates: deck,
+                    estimationMode: mode,
+                    availableEstimates: inclined ? undefined : deck,
                 };
                 rooms.set(roomId, room);
             }
@@ -151,13 +182,15 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             room.activeSockets.add(ws);
 
             // Check if participant exists (reconnection)
-            const existingParticipant = room.participants.find(p => p.id === clientId);
+            const existingParticipant = room.participants.find(p => p.id === participantId);
 
             if (existingParticipant) {
                 // Reconnect
                 existingParticipant.connected = true;
-                existingParticipant.name = name; // Update name just in case
-                if (emoji !== undefined) existingParticipant.emoji = emoji;
+                if (!inclined && name !== undefined) {
+                    existingParticipant.name = name;
+                    if (emoji !== undefined) existingParticipant.emoji = emoji;
+                }
                 existingParticipant.lastSeen = Date.now();
 
                 // Cancel pending removal if any
@@ -168,9 +201,9 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             } else {
                 // New Join
                 room.participants.push({
-                    id: clientId,
-                    name,
-                    emoji,
+                    id: participantId,
+                    name: inclined ? assignAlias(room.participants) : name ?? '',
+                    emoji: inclined ? undefined : emoji,
                     isSpectator,
                     connected: true,
                     lastSeen: Date.now()
@@ -185,7 +218,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
 
             // Map socket to this clientId
             socketState.roomId = roomId;
-            socketState.userId = clientId;
+            socketState.userId = participantId;
 
             // Handle duplicate connections: If there was another socket for this clientId, 
             // it will be handled when that socket closes, or we could force close it here.
@@ -206,7 +239,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             const { payload } = message;
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room) return;
+            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
 
             const participant = room.participants.find(p => p.id === socketState.userId);
             if (!participant) return;
@@ -224,7 +257,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'RETRACT_VOTE': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room) return;
+            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
 
             const participant = room.participants.find(p => p.id === socketState.userId);
             if (!participant) return;
@@ -240,7 +273,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'REQUEST_REVEAL': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room) return;
+            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
             console.log(`Reveal requested by ${socketState.userId}`);
             console.log(`Leader is ${room.leaderId}`);
             console.log(`Current phase is ${room.phase}`);
@@ -279,7 +312,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'REQUEST_NEXT_VOTE': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room) return;
+            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
 
             // Permission check removed: Any participant can request next item
             room.phase = RoomPhase.VOTING;
@@ -293,6 +326,11 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
             if (!room) return;
+
+            if (room.estimationMode === EstimationMode.INCLINED || message.estimationMode === EstimationMode.INCLINED) {
+                sendError(ws, 'ROOM_MODE_LOCKED', 'Inclined is selected when creating a room.');
+                return;
+            }
 
             // Verify sender is leader
             if (room.leaderId !== socketState.userId) {
@@ -315,7 +353,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'UPDATE_PARTICIPANT': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room) return;
+            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
 
             const participant = room.participants.find(p => p.id === socketState.userId);
             if (!participant) return;
@@ -452,7 +490,10 @@ function sendSnapshotTo(ws: WebSocket, roomId: string) {
 
     const msg: ServerMessage = {
         type: 'ROOM_SNAPSHOT',
-        state: getSafeRoomState(room)
+        state: {
+            ...getSafeRoomState(room),
+            selfId: room.estimationMode === EstimationMode.INCLINED ? socketMap.get(ws)?.userId : undefined,
+        }
     };
 
     if (ws.readyState === WebSocket.OPEN) {
@@ -474,7 +515,11 @@ function broadcastSnapshot(roomId: string, excludeWs?: WebSocket) {
     // Optimized broadcast: Only loop over sockets known to be in this room
     for (const ws of room.activeSockets) {
         if (ws !== excludeWs && ws.readyState === WebSocket.OPEN) {
-            ws.send(payload);
+            if (room.estimationMode === EstimationMode.INCLINED) {
+                sendSnapshotTo(ws, roomId);
+            } else {
+                ws.send(payload);
+            }
         }
     }
 }

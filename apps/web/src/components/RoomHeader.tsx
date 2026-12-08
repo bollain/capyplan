@@ -39,7 +39,7 @@ export default function RoomHeader({ roomId, roomName, estimationMode, phase, us
                     </h1>
                     <span className="room-meta">
                         &nbsp;&middot;&nbsp; Mode:&nbsp;
-                        {estimationMode === 'PERT' ? (
+                        {estimationMode === EstimationMode.INCLINED ? 'Inclined' : estimationMode === EstimationMode.PERT ? (
                             <a
                                 href="https://en.wikipedia.org/wiki/Program_evaluation_and_review_technique"
                                 target="_blank"
@@ -92,11 +92,11 @@ export default function RoomHeader({ roomId, roomName, estimationMode, phase, us
                     </div>
                 )}
 
-                <SessionStatus
+                {estimationMode !== EstimationMode.INCLINED && <SessionStatus
                     phase={phase}
                     voteCount={voteCount}
                     totalParticipants={totalParticipants}
-                />
+                />}
 
                 <ThemeToggle />
 

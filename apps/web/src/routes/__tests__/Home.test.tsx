@@ -143,6 +143,19 @@ describe('Home Page', () => {
         });
     });
 
+    it('creates an Inclined room without asking for a name', () => {
+        renderHome();
+
+        fireEvent.click(screen.getByRole('radio', { name: 'Inclined' }));
+        expect(screen.queryByPlaceholderText('Capybara Joe')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByPlaceholderText('Sprint Planning 34'), { target: { value: 'Panel' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Create Room' }));
+
+        expect(mockNavigate).toHaveBeenCalledWith('/inclined/mock-uuid-1234', {
+            state: { roomName: 'Panel' },
+        });
+    });
+
     it('navigates to room on join', () => {
         renderHome();
 

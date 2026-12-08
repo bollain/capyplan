@@ -5,9 +5,10 @@ interface Props {
     currentUserName?: string;
     leaderId: string;
     currentEstimates: RoomState['currentEstimates'];
+    showVoteStatus?: boolean;
 }
 
-export default function ParticipantList({ participants, currentUserName, leaderId, currentEstimates }: Props) {
+export default function ParticipantList({ participants, currentUserName, leaderId, currentEstimates, showVoteStatus = true }: Props) {
     return (
         <div className="card">
             <h3>Participants ({participants.length})</h3>
@@ -30,13 +31,13 @@ export default function ParticipantList({ participants, currentUserName, leaderI
                                 {p.connected === false && <span title="Disconnected" className="text-xs">🔌</span>}
                             </div>
                             {/* Status Icons */}
-                            <div className="status-icon">
+                            {showVoteStatus && <div className="status-icon">
                                 {hasEstimated ? (
                                     <span title="Voted">✅</span>
                                 ) : (
                                     !p.isSpectator && <span title="Thinking...">🤔</span>
                                 )}
-                            </div>
+                            </div>}
                         </li>
                     );
                 })}

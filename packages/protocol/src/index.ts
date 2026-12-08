@@ -5,6 +5,7 @@ import { z } from 'zod';
 export const EstimationMode = {
     PERT: 'PERT',
     POKER: 'POKER',
+    INCLINED: 'INCLINED',
 } as const;
 
 export type EstimationMode = (typeof EstimationMode)[keyof typeof EstimationMode];
@@ -29,6 +30,7 @@ export interface RoomState {
     roomId: string;
     roomName?: string;
     leaderId: string;
+    selfId?: string;
     participants: Participant[];
     phase: RoomPhase;
     estimationMode: EstimationMode;
@@ -43,7 +45,7 @@ export const JoinRoomSchema = z.object({
     type: z.literal('JOIN_ROOM'),
     roomId: z.string(),
     roomName: z.string().optional(),
-    name: z.string(),
+    name: z.string().optional(),
     emoji: z.string().optional(),
     clientId: z.string(),
     isSpectator: z.boolean(),
@@ -116,6 +118,7 @@ export const RoomSnapshotSchema = z.object({
         roomId: z.string(),
         roomName: z.string().optional(),
         leaderId: z.string(),
+        selfId: z.string().optional(),
         participants: z.array(z.object({
             id: z.string(),
             name: z.string(),
