@@ -9,25 +9,25 @@ import ParticipantList from '../components/ParticipantList';
 import RoomActions from '../components/RoomActions';
 import DeckSelector from '../components/DeckSelector';
 import YourVote from '../components/YourVote';
+import InclinedBallot from '../components/InclinedBallot';
 import JoinRoom from '../components/JoinRoom';
 import Toast from '../components/Toast';
 import { DEFAULT_DECK } from '../constants/decks';
 
-function getOrCreateClientId(): string {
-    let clientId = localStorage.getItem('capyplan_client_id');
+function getOrCreateClientId(storageKey = 'capyplan_client_id'): string {
+    let clientId = localStorage.getItem(storageKey);
     if (!clientId) {
         if (typeof crypto !== 'undefined' && crypto.randomUUID) {
             clientId = crypto.randomUUID();
         } else {
-            // Fallback for environments without crypto.randomUUID
-            clientId = Math.random().toString(36).substring(2) + Date.now().toString(36);
+            clientId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
         }
-        localStorage.setItem('capyplan_client_id', clientId);
+        localStorage.setItem(storageKey, clientId);
     }
     return clientId;
 }
 
-export default function Room() {
+export default function Room({ inclined = false }: { inclined?: boolean }) {
     const { roomId } = useParams<{ roomId: string }>();
     const location = useLocation();
     const navigate = useNavigate();
@@ -66,22 +66,32 @@ export default function Room() {
 
     // Connect and Join
     useEffect(() => {
-        if (!roomId || !isJoined || !name) {
+        if (!roomId || (!inclined && (!isJoined || !name))) {
             return;
         }
 
         let mounted = true;
         if (connectionError) setConnectionError(null);
 
-        const clientId = getOrCreateClientId();
-
-        console.log('Using Client ID:', clientId);
+        const clientId = getOrCreateClientId(inclined ? `capyplan_inclined_${roomId}` : undefined);
 
         socket.connect();
 
         socket.waitForOpen()
             .then(() => {
                 if (mounted) {
+                    if (inclined) {
+                        socket.send({
+                            type: 'JOIN_ROOM',
+                            roomId,
+                            roomName: location.state?.roomName,
+                            clientId,
+                            isSpectator: false,
+                            estimationMode: EstimationMode.INCLINED,
+                        });
+                        return;
+                    }
+
                     let savedDeck: number[] | undefined;
                     try {
                         const stored = localStorage.getItem('capyplan_deck');
@@ -118,7 +128,7 @@ export default function Room() {
             const data = raw as ServerMessage;
             if (!mounted) return;
             if (data.type === 'ROOM_SNAPSHOT') {
-                setRoomState(data.state);
+                if (data.state.roomId === roomId) setRoomState(data.state);
             } else if (data.type === 'ROOM_EVENT') {
                 if (data.event === 'REVEALED') {
                     const name = data.payload.userName;
@@ -127,7 +137,11 @@ export default function Room() {
                     setShowToast(true);
                 }
             } else if (data.type === 'ERROR') {
-                alert(`Error: ${data.message}`);
+                if (roomStateRef.current?.roomId === roomId) {
+                    alert(`Error: ${data.message}`);
+                } else {
+                    setConnectionError(`Could not join this room. ${data.message}`);
+                }
             }
         });
 
@@ -138,7 +152,7 @@ export default function Room() {
         };
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [roomId, name, isJoined, navigate, location.state?.roomName, isSpectator]); // Re-run if joined status changes
+    }, [roomId, inclined, name, isJoined, navigate, location.state?.roomName, isSpectator]); // Re-run if joined status changes
 
     if (connectionError) {
         return (
@@ -155,7 +169,7 @@ export default function Room() {
         );
     }
 
-    if (!isJoined) {
+    if (!inclined && !isJoined) {
         return (
             <JoinRoom
                 roomId={roomId!}
@@ -182,7 +196,7 @@ export default function Room() {
         );
     }
 
-    const myClientId = localStorage.getItem('capyplan_client_id');
+    const myClientId = inclined ? roomState.selfId : localStorage.getItem('capyplan_client_id');
     const isLeader = roomState.leaderId === myClientId;
     const currentUser = roomState.participants.find(p => p.id === myClientId);
 
@@ -211,12 +225,12 @@ export default function Room() {
                 roomName={roomState.roomName}
                 estimationMode={roomState.estimationMode}
                 phase={roomState.phase}
-                userName={name}
+                userName={inclined ? currentUser?.name : name}
                 voteCount={voteCount}
                 totalParticipants={totalParticipants}
                 onInvite={handleShare}
                 currentUser={currentUser}
-                onUpdateParticipant={(newName, newEmoji, newSpectator) => {
+                onUpdateParticipant={inclined ? undefined : (newName, newEmoji, newSpectator) => {
                     localStorage.setItem('capyplan_username', newName);
                     setName(newName);
                     setIsSpectator(newSpectator);
@@ -226,57 +240,70 @@ export default function Room() {
             <div className="container">
                 <div className="room-layout-grid">
                     <main className="room-main-content">
-                        <Stage
-                            phase={roomState.phase}
-                            mode={roomState.estimationMode}
-                            availableEstimates={roomState.availableEstimates}
-                            results={roomState.results}
-                            currentEstimates={roomState.currentEstimates}
-                            participants={roomState.participants}
-                            isSpectator={isSpectator}
-                            onSubmitEstimate={handleSubmitEstimate}
-                            onRetractEstimate={handleRetractEstimate}
-                        />
+                        {inclined ? (
+                            <InclinedBallot
+                                ballot={roomState.inclined}
+                                totalParticipants={totalParticipants}
+                                isFacilitator={isLeader}
+                                isSpectator={!!currentUser?.isSpectator}
+                                onVote={choice => socket.send({ type: 'SUBMIT_INCLINED_VOTE', choice })}
+                                onReveal={() => socket.send({ type: 'REQUEST_REVEAL', itemId: 'TODO' })}
+                                onNextRound={() => socket.send({ type: 'REQUEST_NEXT_VOTE' })}
+                            />
+                        ) : <>
+                            <Stage
+                                phase={roomState.phase}
+                                mode={roomState.estimationMode}
+                                availableEstimates={roomState.availableEstimates}
+                                results={roomState.results}
+                                currentEstimates={roomState.currentEstimates}
+                                participants={roomState.participants}
+                                isSpectator={isSpectator}
+                                onSubmitEstimate={handleSubmitEstimate}
+                                onRetractEstimate={handleRetractEstimate}
+                            />
 
-                        <RoomActions
-                            onReveal={() => socket.send({ type: 'REQUEST_REVEAL', itemId: 'TODO' })}
-                            onNextItem={() => socket.send({ type: 'REQUEST_NEXT_VOTE' })}
-                            phase={roomState.phase}
-                            voteCount={voteCount}
-                            totalParticipants={totalParticipants}
-                            results={roomState.results}
-                        />
+                            <RoomActions
+                                onReveal={() => socket.send({ type: 'REQUEST_REVEAL', itemId: 'TODO' })}
+                                onNextItem={() => socket.send({ type: 'REQUEST_NEXT_VOTE' })}
+                                phase={roomState.phase}
+                                voteCount={voteCount}
+                                totalParticipants={totalParticipants}
+                                results={roomState.results}
+                            />
 
-                        {isLeader && (
-                            <>
-                                <DeckSelector
-                                    currentDeck={roomState.availableEstimates}
-                                    onUpdateDeck={(availableEstimates) => {
-                                        localStorage.setItem('capyplan_deck', JSON.stringify(availableEstimates));
-                                        socket.send({ type: 'UPDATE_ROOM_SETTINGS', availableEstimates });
-                                    }}
-                                    currentMode={roomState.estimationMode}
-                                    onUpdateMode={(estimationMode: EstimationMode) =>
-                                        socket.send({ type: 'UPDATE_ROOM_SETTINGS', availableEstimates: roomState.availableEstimates || DEFAULT_DECK, estimationMode })
-                                    }
-                                />
-                            </>
-                        )}
+                            {isLeader && (
+                                <>
+                                    <DeckSelector
+                                        currentDeck={roomState.availableEstimates}
+                                        onUpdateDeck={(availableEstimates) => {
+                                            localStorage.setItem('capyplan_deck', JSON.stringify(availableEstimates));
+                                            socket.send({ type: 'UPDATE_ROOM_SETTINGS', availableEstimates });
+                                        }}
+                                        currentMode={roomState.estimationMode}
+                                        onUpdateMode={(estimationMode: EstimationMode) =>
+                                            socket.send({ type: 'UPDATE_ROOM_SETTINGS', availableEstimates: roomState.availableEstimates || DEFAULT_DECK, estimationMode })
+                                        }
+                                    />
+                                </>
+                            )}
+                        </>}
                     </main>
 
                     <aside>
                         <ParticipantList
                             participants={roomState.participants}
-                            currentUserName={name}
+                            currentUserName={inclined ? currentUser?.name ?? '' : name}
                             leaderId={roomState.leaderId}
+                            showVoteStatus={!inclined}
                             currentEstimates={roomState.currentEstimates}
                         />
-                        <YourVote
+                        {!inclined && <YourVote
                             result={myResult}
                             estimate={myEstimate}
                             phase={roomState.phase}
                             mode={roomState.estimationMode}
-                        />
+                        />}
                     </aside>
                 </div>
             </div>

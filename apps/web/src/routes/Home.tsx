@@ -11,6 +11,7 @@ export default function Home() {
     const [roomInput, setRoomInput] = useState(''); // Can be name (for create) or ID (for join)
     const [isCreating, setIsCreating] = useState(true);
     const [estimationMode, setEstimationMode] = useState<EstimationMode>(EstimationMode.PERT);
+    const isInclined = isCreating && estimationMode === EstimationMode.INCLINED;
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -19,10 +20,10 @@ export default function Home() {
 
     const handleJoin = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!name || !roomInput) return;
+        if ((!name && !isInclined) || !roomInput) return;
 
         // Save name for persistence on refresh
-        localStorage.setItem('capyplan_username', name);
+        if (!isInclined) localStorage.setItem('capyplan_username', name);
 
         let targetRoomId = roomInput;
         let roomName: string | undefined = undefined;
@@ -31,6 +32,11 @@ export default function Home() {
             // If creating, generate a random ID and use input as name
             targetRoomId = crypto.randomUUID();
             roomName = roomInput;
+        }
+
+        if (isInclined) {
+            navigate(`/inclined/${targetRoomId}`, { state: { roomName } });
+            return;
         }
 
         navigate(`/room/${targetRoomId}`, {
@@ -56,7 +62,7 @@ export default function Home() {
 
             <div className="card join-card">
                 <form onSubmit={handleJoin} className="join-form">
-                    <div className="form-group">
+                    {!isInclined && <div className="form-group">
                         <label>Your Name</label>
                         <input
                             value={name}
@@ -64,7 +70,7 @@ export default function Home() {
                             placeholder="Capybara Joe"
                             className="form-input"
                         />
-                    </div>
+                    </div>}
                     <div className="form-group">
                         <label>
                             {isCreating ? 'Room Name' : 'Room ID'}
@@ -111,16 +117,27 @@ export default function Home() {
                                     />
                                     Planning Poker
                                 </label>
+                                <label className="radio-label">
+                                    <input
+                                        type="radio"
+                                        name="estimationMode"
+                                        value={EstimationMode.INCLINED}
+                                        checked={isInclined}
+                                        onChange={() => setEstimationMode(EstimationMode.INCLINED)}
+                                    />
+                                    Inclined
+                                </label>
                             </div>
+                            {isInclined && <p className="form-subtext">Anonymous voting for promotion panels</p>}
                         </div>
                     )}
-                    <div className="spectator-toggle" onClick={() => setIsSpectator(!isSpectator)}>
+                    {!isInclined && <div className="spectator-toggle" onClick={() => setIsSpectator(!isSpectator)}>
                         <div className={`toggle-track ${isSpectator ? 'active' : ''}`}>
                             <div className={`toggle-thumb ${isSpectator ? 'active' : ''}`} />
                         </div>
                         <label className="spectator-label">Join as Spectator</label>
-                    </div>
-                    <button type="submit" disabled={!name || !roomInput}>
+                    </div>}
+                    <button type="submit" disabled={(!name && !isInclined) || !roomInput}>
                         {isCreating ? 'Create Room' : 'Join Room'}
                     </button>
                 </form>

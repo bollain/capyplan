@@ -2,9 +2,9 @@
   "name": "capyplan-monorepo",
   "private": true,
   "scripts": {
-    "dev": "pnpm -r --parallel run dev",
-    "dev:web": "pnpm --filter web dev",
-    "dev:signal": "pnpm --filter signal dev",
+    "dev": "pnpm --filter @capyplan/protocol build && pnpm -r --parallel run dev",
+    "dev:web": "pnpm --filter @capyplan/protocol build && pnpm --filter web dev",
+    "dev:signal": "pnpm --filter @capyplan/protocol build && pnpm --filter signal dev",
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
     "lint": "eslint .",
