@@ -9,6 +9,7 @@ import ParticipantList from '../components/ParticipantList';
 import RoomActions from '../components/RoomActions';
 import DeckSelector from '../components/DeckSelector';
 import YourVote from '../components/YourVote';
+import InclinedBallot from '../components/InclinedBallot';
 import JoinRoom from '../components/JoinRoom';
 import Toast from '../components/Toast';
 import { DEFAULT_DECK } from '../constants/decks';
@@ -239,7 +240,17 @@ export default function Room({ inclined = false }: { inclined?: boolean }) {
             <div className="container">
                 <div className="room-layout-grid">
                     <main className="room-main-content">
-                        {inclined ? <h2>Panel lobby</h2> : <>
+                        {inclined ? (
+                            <InclinedBallot
+                                ballot={roomState.inclined}
+                                totalParticipants={totalParticipants}
+                                isFacilitator={isLeader}
+                                isSpectator={!!currentUser?.isSpectator}
+                                onVote={choice => socket.send({ type: 'SUBMIT_INCLINED_VOTE', choice })}
+                                onReveal={() => socket.send({ type: 'REQUEST_REVEAL', itemId: 'TODO' })}
+                                onNextRound={() => socket.send({ type: 'REQUEST_NEXT_VOTE' })}
+                            />
+                        ) : <>
                             <Stage
                                 phase={roomState.phase}
                                 mode={roomState.estimationMode}

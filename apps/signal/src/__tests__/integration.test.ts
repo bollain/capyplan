@@ -72,6 +72,9 @@ describe('Signal Server Integration', () => {
             expect(guestState.selfId).not.toBe(hostState.selfId);
             expect(guestState.participants).toHaveLength(2);
             expect(new Set(guestState.participants.map(p => p.name)).size).toBe(2);
+            const avatars = guestState.participants.map(p => p.emoji);
+            expect(avatars.every(Boolean)).toBe(true);
+            expect(new Set(avatars).size).toBe(2);
             expect(JSON.stringify(guestState)).not.toContain('credential');
 
             const closed = new Promise(resolve => guest.once('close', resolve));
@@ -87,6 +90,64 @@ describe('Signal Server Integration', () => {
             } finally {
                 refreshed.close();
             }
+        } finally {
+            host.close();
+            guest.close();
+        }
+    });
+
+    it('keeps Inclined ballots private and restricts reveal and reset to the facilitator', async () => {
+        const host = new WebSocket(serverUrl);
+        const guest = new WebSocket(serverUrl);
+        const connect = (ws: WebSocket) => new Promise(resolve => ws.once('open', resolve));
+        const receive = (ws: WebSocket) => new Promise<ServerMessage>(resolve => {
+            ws.once('message', data => resolve(JSON.parse(data.toString())));
+        });
+        const send = (ws: WebSocket, message: object) => {
+            const response = receive(ws);
+            ws.send(JSON.stringify(message));
+            return response;
+        };
+        const join = (ws: WebSocket, clientId: string) => send(ws, {
+            type: 'JOIN_ROOM', roomId: 'inclined-ballots', estimationMode: 'INCLINED', clientId, isSpectator: false,
+        });
+        const reveal = { type: 'REQUEST_REVEAL', itemId: 'panel' };
+        const reset = { type: 'REQUEST_NEXT_VOTE' };
+
+        try {
+            await Promise.all([connect(host), connect(guest)]);
+            await join(host, 'host');
+            const hostRoster = receive(host);
+            await join(guest, 'guest');
+            await hostRoster;
+
+            const hostProgress = receive(host);
+            expect(await send(guest, { type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' }))
+                .toMatchObject({ state: { inclined: { voteCount: 1, ownVote: 'inclined' } } });
+            const progress = await hostProgress as RoomSnapshotMessage;
+            expect(progress.state.inclined).toEqual({ voteCount: 1 });
+            expect(progress.state.currentEstimates).toBeUndefined();
+
+            expect(await send(guest, reveal)).toMatchObject({ type: 'ERROR', code: 'FORBIDDEN' });
+            expect(await send(guest, { type: 'SUBMIT_INCLINED_VOTE', choice: 'notInclined' }))
+                .toMatchObject({ state: { inclined: { voteCount: 1, ownVote: 'notInclined' } } });
+
+            const guestResult = receive(guest);
+            const result = await send(host, reveal) as RoomSnapshotMessage;
+            expect(result.state.phase).toBe('REVEALED');
+            expect(result.state.inclined).toEqual({ voteCount: 1, tally: { inclined: 0, notInclined: 1 } });
+            expect(result.state.results).toBeUndefined();
+            expect(await guestResult).toMatchObject({
+                state: { inclined: { ownVote: 'notInclined', tally: { inclined: 0, notInclined: 1 } } },
+            });
+
+            guest.send(JSON.stringify({ type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' }));
+            expect(await send(guest, reset)).toMatchObject({ type: 'ERROR', code: 'FORBIDDEN' });
+
+            const guestReset = receive(guest);
+            expect(await send(host, reset)).toMatchObject({ state: { phase: 'VOTING', inclined: { voteCount: 0 } } });
+            const nextRound = await guestReset as RoomSnapshotMessage;
+            expect(nextRound.state.inclined).toEqual({ voteCount: 0 });
         } finally {
             host.close();
             guest.close();

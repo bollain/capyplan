@@ -87,7 +87,7 @@ export default function RoomHeader({ roomId, roomName, estimationMode, phase, us
                     </>
                 ) : (
                     <div className="user-pill">
-                        <span className="user-avatar">🐹</span>
+                        <span className="user-avatar">{currentUser?.emoji || '🐹'}</span>
                         <span className="user-name">{userName}</span>
                     </div>
                 )}

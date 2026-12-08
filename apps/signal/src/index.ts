@@ -6,8 +6,10 @@ import {
     RoomState,
     EstimationMode,
     RoomPhase,
-    ClientMessage
+    ClientMessage,
+    InclinedChoice
 } from '@capyplan/protocol';
+import { inclinedAliases, inclinedAvatars } from './inclinedConstants.js';
 import { calculateEstimate, EstimationResult } from './logic.js';
 
 // We put wss inside a function or just delay it. Since there's top-level logic, let's keep it global but allow configuring.
@@ -99,6 +101,8 @@ interface ServerParticipant {
 interface ServerRoomState extends Omit<RoomState, 'participants'> {
     participants: ServerParticipant[];
     activeSockets: Set<WebSocket>;
+    inclinedVotes?: Map<string, InclinedChoice>;
+    inclinedTally?: NonNullable<RoomState['inclined']>['tally'];
 }
 
 // In-memory store: RoomID -> ServerRoomState
@@ -125,13 +129,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
 // Removed top-level setup which is now in startServer
 
-const aliasAdjectives = ['Waffle', 'Disco', 'Cosmic', 'Turbo', 'Sleepy', 'Spicy'];
-const aliasAnimals = ['Capybara', 'Axolotl', 'Penguin', 'Otter', 'Llama', 'Raccoon'];
-const aliases = aliasAdjectives.flatMap(adjective => aliasAnimals.map(animal => `${adjective} ${animal}`));
+function assignAvatar(participants: ServerParticipant[]): string {
+    const used = new Set(participants.map(participant => participant.emoji));
+    const available = inclinedAvatars.filter(emoji => !used.has(emoji));
+    const pool = available.length ? available : inclinedAvatars;
+    return pool[randomInt(pool.length)];
+}
 
 function assignAlias(participants: ServerParticipant[]): string {
     const used = new Set(participants.map(participant => participant.name));
-    const available = aliases.filter(alias => !used.has(alias));
+    const available = inclinedAliases.filter(alias => !used.has(alias));
     if (available.length) return available[randomInt(available.length)];
 
     let number = 2;
@@ -179,6 +186,9 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
                 rooms.set(roomId, room);
             }
 
+            if (socketState.roomId && (socketState.roomId !== roomId || socketState.userId !== participantId)) {
+                handleLeaveRoom(ws);
+            }
             room.activeSockets.add(ws);
 
             // Check if participant exists (reconnection)
@@ -203,7 +213,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
                 room.participants.push({
                     id: participantId,
                     name: inclined ? assignAlias(room.participants) : name ?? '',
-                    emoji: inclined ? undefined : emoji,
+                    emoji: inclined ? assignAvatar(room.participants) : emoji,
                     isSpectator,
                     connected: true,
                     lastSeen: Date.now()
@@ -254,6 +264,29 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             break;
         }
 
+        case 'SUBMIT_INCLINED_VOTE': {
+            if (!socketState.roomId || !socketState.userId) return;
+            const room = rooms.get(socketState.roomId);
+            if (room?.estimationMode !== EstimationMode.INCLINED || room.phase !== RoomPhase.VOTING) return;
+            const participant = room.participants.find(p => p.id === socketState.userId);
+            if (!participant || participant.isSpectator) return;
+
+            room.inclinedVotes ??= new Map();
+            if (room.inclinedVotes.get(participant.id) === message.choice) return;
+            const isFirstVote = !room.inclinedVotes.has(participant.id);
+            room.inclinedVotes.set(participant.id, message.choice);
+            if (isFirstVote) broadcastSnapshot(room.roomId);
+            else {
+                // An updated selection has no effect on the room's shared progress.
+                for (const participantSocket of room.activeSockets) {
+                    if (socketMap.get(participantSocket)?.userId === participant.id) {
+                        sendSnapshotTo(participantSocket, room.roomId);
+                    }
+                }
+            }
+            break;
+        }
+
         case 'RETRACT_VOTE': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
@@ -273,7 +306,21 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'REQUEST_REVEAL': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
+            if (!room) return;
+            if (room.estimationMode === EstimationMode.INCLINED) {
+                if (room.leaderId !== socketState.userId) {
+                    sendError(ws, 'FORBIDDEN', 'Only the facilitator can reveal the tally.');
+                    return;
+                }
+                if (room.phase !== RoomPhase.VOTING || !room.inclinedVotes?.size) return;
+
+                const tally = { inclined: 0, notInclined: 0 };
+                for (const choice of room.inclinedVotes.values()) tally[choice]++;
+                room.inclinedTally = tally;
+                room.phase = RoomPhase.REVEALED;
+                broadcastSnapshot(room.roomId);
+                break;
+            }
             console.log(`Reveal requested by ${socketState.userId}`);
             console.log(`Leader is ${room.leaderId}`);
             console.log(`Current phase is ${room.phase}`);
@@ -312,7 +359,20 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'REQUEST_NEXT_VOTE': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
+            if (!room) return;
+            if (room.estimationMode === EstimationMode.INCLINED) {
+                if (room.leaderId !== socketState.userId) {
+                    sendError(ws, 'FORBIDDEN', 'Only the facilitator can start a new round.');
+                    return;
+                }
+                if (room.phase !== RoomPhase.REVEALED) return;
+
+                room.inclinedVotes = undefined;
+                room.inclinedTally = undefined;
+                room.phase = RoomPhase.VOTING;
+                broadcastSnapshot(room.roomId);
+                break;
+            }
 
             // Permission check removed: Any participant can request next item
             room.phase = RoomPhase.VOTING;
@@ -456,6 +516,7 @@ function cleanupParticipant(roomId: string, userId: string) {
     // Clean up current estimates/results
     if (room.currentEstimates) delete room.currentEstimates[userId];
     if (room.results) delete room.results[userId];
+    if (room.phase === RoomPhase.VOTING) room.inclinedVotes?.delete(userId);
 
     if (room.participants.length === 0) {
         rooms.delete(roomId);
@@ -468,12 +529,23 @@ function cleanupParticipant(roomId: string, userId: string) {
     }
 }
 
-function getSafeRoomState(room: ServerRoomState): RoomState {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { activeSockets, ...safeRoom } = room;
+function getSafeRoomState(room: ServerRoomState, selfId?: string): RoomState {
 
     return {
-        ...safeRoom,
+        roomId: room.roomId,
+        roomName: room.roomName,
+        leaderId: room.leaderId,
+        phase: room.phase,
+        estimationMode: room.estimationMode,
+        availableEstimates: room.availableEstimates,
+        currentEstimates: room.currentEstimates,
+        results: room.results,
+        selfId,
+        inclined: room.estimationMode === EstimationMode.INCLINED ? {
+            voteCount: room.inclinedVotes?.size ?? 0,
+            ownVote: selfId ? room.inclinedVotes?.get(selfId) : undefined,
+            tally: room.inclinedTally,
+        } : undefined,
         participants: room.participants.map(p => ({
             id: p.id,
             name: p.name,
@@ -490,10 +562,7 @@ function sendSnapshotTo(ws: WebSocket, roomId: string) {
 
     const msg: ServerMessage = {
         type: 'ROOM_SNAPSHOT',
-        state: {
-            ...getSafeRoomState(room),
-            selfId: room.estimationMode === EstimationMode.INCLINED ? socketMap.get(ws)?.userId : undefined,
-        }
+        state: getSafeRoomState(room, room.estimationMode === EstimationMode.INCLINED ? socketMap.get(ws)?.userId : undefined),
     };
 
     if (ws.readyState === WebSocket.OPEN) {

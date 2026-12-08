@@ -1,6 +1,6 @@
 
 interface Props {
-    value: number;
+    value: number | string;
     isSelected: boolean;
     onClick: () => void;
 }
@@ -8,6 +8,8 @@ interface Props {
 export default function VotingCard({ value, isSelected, onClick }: Props) {
     return (
         <button
+            type="button"
+            aria-pressed={isSelected}
             onClick={onClick}
             className={`voting-card ${isSelected ? 'selected' : ''}`}
         >

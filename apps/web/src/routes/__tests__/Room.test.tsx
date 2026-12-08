@@ -123,22 +123,45 @@ describe('Room Page', () => {
             estimationMode: 'INCLINED',
         });
 
-        act(() => emitToSocket({
-            type: 'ROOM_SNAPSHOT',
-            state: {
-                roomId: 'panel-id',
-                phase: 'VOTING',
-                estimationMode: 'INCLINED',
-                leaderId: 'public-id',
-                selfId: 'public-id',
-                participants: [{ id: 'public-id', name: 'Waffle Capybara', connected: true }],
-            },
-        }));
-
-        expect(screen.getByRole('heading', { name: 'Panel lobby' })).toBeInTheDocument();
+        const state = {
+            roomId: 'panel-id',
+            phase: 'VOTING',
+            estimationMode: 'INCLINED',
+            leaderId: 'public-id',
+            selfId: 'public-id',
+            participants: [{ id: 'public-id', name: 'Waffle Capybara', connected: true }],
+        };
+        act(() => emitToSocket({ type: 'ROOM_SNAPSHOT', state }));
+        expect(screen.getByRole('heading', { name: 'Cast your vote' })).toBeInTheDocument();
         expect(screen.getByText('Waffle Capybara')).toBeInTheDocument();
         expect(screen.getByText('Waffle Capybara (You)')).toBeInTheDocument();
         expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Reveal tally' })).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Inclined' }));
+        expect(socket.send).toHaveBeenCalledWith({ type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' });
+        act(() => emitToSocket({
+            type: 'ROOM_SNAPSHOT',
+            state: { ...state, inclined: { voteCount: 1, ownVote: 'inclined' } },
+        }));
+        expect(screen.getByRole('button', { name: 'Inclined', pressed: true })).toHaveClass('voting-card', 'selected');
+        expect(screen.getByRole('button', { name: 'Not inclined', pressed: false })).toHaveClass('voting-card');
+        expect(screen.getByText('1 of 1 voted')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Reveal tally' }));
+        expect(socket.send).toHaveBeenCalledWith({ type: 'REQUEST_REVEAL', itemId: 'TODO' });
+
+        act(() => emitToSocket({
+            type: 'ROOM_SNAPSHOT',
+            state: { ...state, phase: 'REVEALED', inclined: { voteCount: 1, tally: { inclined: 1, notInclined: 0 } } },
+        }));
+        const tally = within(screen.getByRole('status'));
+        expect(tally.getByText('1 vote cast')).toBeInTheDocument();
+        expect(tally.getByText('Inclined').parentElement).toHaveTextContent('Inclined1');
+        expect(tally.getByText('Not inclined').parentElement).toHaveTextContent('Not inclined0');
+        const voteSplit = tally.getByRole('progressbar', { name: 'Panel vote split' });
+        expect(voteSplit).toHaveAttribute('aria-valuetext', '100% Inclined · 0% Not inclined');
+        fireEvent.click(screen.getByRole('button', { name: 'Start a new round' }));
+        expect(socket.send).toHaveBeenCalledWith({ type: 'REQUEST_NEXT_VOTE' });
     });
 
     it('exits the loading screen when the server rejects the join', () => {

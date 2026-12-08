@@ -26,11 +26,24 @@ export interface Participant {
     isSpectator?: boolean;
 }
 
+const InclinedChoiceSchema = z.enum(['inclined', 'notInclined']);
+export type InclinedChoice = z.infer<typeof InclinedChoiceSchema>;
+
+const InclinedStateSchema = z.object({
+    voteCount: z.number(),
+    ownVote: InclinedChoiceSchema.optional(),
+    tally: z.object({
+        inclined: z.number(),
+        notInclined: z.number(),
+    }).optional(),
+});
+
 export interface RoomState {
     roomId: string;
     roomName?: string;
     leaderId: string;
     selfId?: string;
+    inclined?: z.infer<typeof InclinedStateSchema>;
     participants: Participant[];
     phase: RoomPhase;
     estimationMode: EstimationMode;
@@ -97,10 +110,16 @@ export const UpdateParticipantSchema = z.object({
     isSpectator: z.boolean().optional(),
 });
 
+const SubmitInclinedVoteSchema = z.object({
+    type: z.literal('SUBMIT_INCLINED_VOTE'),
+    choice: InclinedChoiceSchema,
+});
+
 export const ClientMessageSchema = z.discriminatedUnion('type', [
     JoinRoomSchema,
     LeaveRoomSchema,
     SubmitEstimateSchema,
+    SubmitInclinedVoteSchema,
     RequestRevealSchema,
     RequestNextVoteSchema,
     UpdateRoomSettingsSchema,
@@ -119,6 +138,7 @@ export const RoomSnapshotSchema = z.object({
         roomName: z.string().optional(),
         leaderId: z.string(),
         selfId: z.string().optional(),
+        inclined: InclinedStateSchema.optional(),
         participants: z.array(z.object({
             id: z.string(),
             name: z.string(),
