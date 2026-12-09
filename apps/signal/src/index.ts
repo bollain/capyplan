@@ -316,7 +316,8 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
 
                 const tally = { inclined: 0, notInclined: 0 };
                 for (const choice of room.inclinedVotes.values()) tally[choice]++;
-                room.inclinedTally = tally;
+                const eligibleVoters = room.participants.filter(participant => !participant.isSpectator).length;
+                room.inclinedTally = { ...tally, unanimous: tally.inclined === eligibleVoters && tally.notInclined === 0 };
                 room.phase = RoomPhase.REVEALED;
                 broadcastSnapshot(room.roomId);
                 break;

@@ -152,9 +152,10 @@ describe('Room Page', () => {
 
         act(() => emitToSocket({
             type: 'ROOM_SNAPSHOT',
-            state: { ...state, phase: 'REVEALED', inclined: { voteCount: 1, tally: { inclined: 1, notInclined: 0 } } },
+            state: { ...state, phase: 'REVEALED', inclined: { voteCount: 1, tally: { inclined: 1, notInclined: 0, unanimous: true } } },
         }));
         const tally = within(screen.getByRole('status'));
+        expect(tally.getByText('Unanimously inclined', { exact: false })).toBeInTheDocument();
         expect(tally.getByText('1 vote cast')).toBeInTheDocument();
         expect(tally.getByText('Inclined').parentElement).toHaveTextContent('Inclined1');
         expect(tally.getByText('Not inclined').parentElement).toHaveTextContent('Not inclined0');

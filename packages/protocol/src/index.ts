@@ -35,6 +35,7 @@ const InclinedStateSchema = z.object({
     tally: z.object({
         inclined: z.number(),
         notInclined: z.number(),
+        unanimous: z.boolean().optional(),
     }).optional(),
 });
 

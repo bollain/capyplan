@@ -1,5 +1,20 @@
+import type { CSSProperties } from 'react';
 import { InclinedChoice, RoomState } from '@capyplan/protocol';
 import VotingCard from './VotingCard';
+
+const confettiPieces = Array.from({ length: 48 }, (_, index) => {
+    const fromLeft = index % 2 === 0;
+    const distance = 12 + (index * 17 % 53);
+    return {
+        left: fromLeft ? '8%' : '92%',
+        '--confetti-drift': `${fromLeft ? distance : -distance}cqw`,
+        '--confetti-lift': `${-28 - (index * 13 % 52)}px`,
+        '--confetti-fall': `${80 + (index * 19 % 140)}px`,
+        '--confetti-spin': `${fromLeft ? 1 : -1}turn`,
+        animationDelay: `${index % 8 * 50}ms`,
+        animationDuration: `${1600 + (index * 31 % 650)}ms`,
+    } as CSSProperties;
+});
 
 interface Props {
     ballot?: RoomState['inclined'];
@@ -22,10 +37,22 @@ export default function InclinedBallot({ ballot, totalParticipants, isFacilitato
 
     return (
         <section className={tally ? 'card inclined-results-card' : 'card'} aria-labelledby="inclined-ballot-heading">
+            {tally?.unanimous && (
+                <div className="inclined-confetti" aria-hidden="true">
+                    {confettiPieces.map((style, index) => (
+                        <span key={index} style={style} />
+                    ))}
+                </div>
+            )}
             <h2 id="inclined-ballot-heading">{tally ? 'Panel tally' : 'Cast your vote'}</h2>
             {tally ? (
                 <>
                     <div className="inclined-results" role="status">
+                        {tally.unanimous && (
+                            <p className="inclined-unanimous">
+                                <span aria-hidden="true">🎉</span> Unanimously inclined
+                            </p>
+                        )}
                         <p className="inclined-results-total">{totalVotes} {totalVotes === 1 ? 'vote' : 'votes'} cast</p>
                         <div className="stat-footer">
                             <div className="stat-block center">

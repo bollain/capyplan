@@ -135,10 +135,10 @@ describe('Signal Server Integration', () => {
             const guestResult = receive(guest);
             const result = await send(host, reveal) as RoomSnapshotMessage;
             expect(result.state.phase).toBe('REVEALED');
-            expect(result.state.inclined).toEqual({ voteCount: 1, tally: { inclined: 0, notInclined: 1 } });
+            expect(result.state.inclined).toEqual({ voteCount: 1, tally: { inclined: 0, notInclined: 1, unanimous: false } });
             expect(result.state.results).toBeUndefined();
             expect(await guestResult).toMatchObject({
-                state: { inclined: { ownVote: 'notInclined', tally: { inclined: 0, notInclined: 1 } } },
+                state: { inclined: { ownVote: 'notInclined', tally: { inclined: 0, notInclined: 1, unanimous: false } } },
             });
 
             guest.send(JSON.stringify({ type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' }));
@@ -148,6 +148,17 @@ describe('Signal Server Integration', () => {
             expect(await send(host, reset)).toMatchObject({ state: { phase: 'VOTING', inclined: { voteCount: 0 } } });
             const nextRound = await guestReset as RoomSnapshotMessage;
             expect(nextRound.state.inclined).toEqual({ voteCount: 0 });
+
+            const hostVoted = receive(guest);
+            await send(host, { type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' });
+            await hostVoted;
+            const guestVoted = receive(host);
+            await send(guest, { type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' });
+            await guestVoted;
+
+            expect(await send(host, reveal)).toMatchObject({
+                state: { inclined: { tally: { inclined: 2, notInclined: 0, unanimous: true } } },
+            });
         } finally {
             host.close();
             guest.close();
