@@ -101,6 +101,7 @@ interface ServerParticipant {
 interface ServerRoomState extends Omit<RoomState, 'participants'> {
     participants: ServerParticipant[];
     activeSockets: Set<WebSocket>;
+    lastVoteReminderAt?: number;
     inclinedVotes?: Map<string, InclinedChoice>;
     inclinedTally?: NonNullable<RoomState['inclined']>['tally'];
 }
@@ -214,7 +215,7 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
                     id: participantId,
                     name: inclined ? assignAlias(room.participants) : name ?? '',
                     emoji: inclined ? assignAvatar(room.participants) : emoji,
-                    isSpectator,
+                    isSpectator: isSpectator || (inclined && room.leaderId === participantId),
                     connected: true,
                     lastSeen: Date.now()
                 });
@@ -357,6 +358,37 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
             break;
         }
 
+        case 'REQUEST_VOTE_REMINDER': {
+            if (!socketState.roomId) return;
+            const room = rooms.get(socketState.roomId);
+            if (room?.estimationMode !== EstimationMode.INCLINED || room.phase !== RoomPhase.VOTING) return;
+            if (room.leaderId !== socketState.userId) {
+                sendError(ws, 'FORBIDDEN', 'Only the facilitator can send a vote reminder.');
+                return;
+            }
+
+            const now = Date.now();
+            if (room.lastVoteReminderAt !== undefined && now - room.lastVoteReminderAt < 15_000) return;
+
+            const pendingVoters = new Set(room.participants.filter(participant =>
+                participant.connected && !participant.isSpectator && participant.id !== room.leaderId &&
+                !room.inclinedVotes?.has(participant.id)
+            ).map(participant => participant.id));
+            const recipients = [...room.activeSockets].filter(peer => {
+                const state = socketMap.get(peer);
+                return peer.readyState === WebSocket.OPEN && state?.roomId === room.roomId &&
+                    state.userId !== undefined && pendingVoters.has(state.userId);
+            });
+            if (!recipients.length) return;
+
+            room.lastVoteReminderAt = now;
+            const event: ServerMessage = { type: 'VOTE_REMINDER', roomId: room.roomId, status: 'received' };
+            const payload = JSON.stringify(event);
+            for (const peer of recipients) peer.send(payload);
+            ws.send(JSON.stringify({ ...event, status: 'sent' }));
+            break;
+        }
+
         case 'REQUEST_NEXT_VOTE': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
@@ -414,10 +446,20 @@ function handleMessage(ws: WebSocket, message: ClientMessage) {
         case 'UPDATE_PARTICIPANT': {
             if (!socketState.roomId) return;
             const room = rooms.get(socketState.roomId);
-            if (!room || room.estimationMode === EstimationMode.INCLINED) return;
+            if (!room) return;
 
             const participant = room.participants.find(p => p.id === socketState.userId);
             if (!participant) return;
+
+            if (room.estimationMode === EstimationMode.INCLINED) {
+                if (room.leaderId !== participant.id || room.phase !== RoomPhase.VOTING ||
+                    message.isSpectator === undefined || message.isSpectator === participant.isSpectator) return;
+
+                participant.isSpectator = message.isSpectator;
+                if (participant.isSpectator) room.inclinedVotes?.delete(participant.id);
+                broadcastSnapshot(room.roomId);
+                break;
+            }
 
             if (message.name !== undefined) participant.name = message.name;
             if (message.emoji !== undefined) participant.emoji = message.emoji;

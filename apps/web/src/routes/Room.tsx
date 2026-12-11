@@ -46,6 +46,7 @@ export default function Room({ inclined = false }: { inclined?: boolean }) {
 
     const [connectionError, setConnectionError] = useState<string | null>(null);
 
+    const [reminderRoomId, setReminderRoomId] = useState<string>();
     const [showToast, setShowToast] = useState(false);
     const [toastMessage, setToastMessage] = useState<string>('');
 
@@ -128,7 +129,16 @@ export default function Room({ inclined = false }: { inclined?: boolean }) {
             const data = raw as ServerMessage;
             if (!mounted) return;
             if (data.type === 'ROOM_SNAPSHOT') {
-                if (data.state.roomId === roomId) setRoomState(data.state);
+                if (data.state.roomId !== roomId) return;
+                setRoomState(data.state);
+                const self = data.state.participants.find(participant => participant.id === data.state.selfId);
+                if (data.state.inclined?.ownVote || data.state.inclined?.tally || self?.isSpectator) {
+                    setReminderRoomId(undefined);
+                }
+            } else if (data.type === 'VOTE_REMINDER' && inclined && data.roomId === roomId) {
+                if (data.status === 'received') setReminderRoomId(roomId);
+                setToastMessage(data.status === 'received' ? 'The facilitator sent a reminder to vote.' : 'Reminder sent.');
+                setShowToast(true);
             } else if (data.type === 'ROOM_EVENT') {
                 if (data.event === 'REVEALED') {
                     const name = data.payload.userName;
@@ -246,6 +256,10 @@ export default function Room({ inclined = false }: { inclined?: boolean }) {
                                 totalParticipants={totalParticipants}
                                 isFacilitator={isLeader}
                                 isSpectator={!!currentUser?.isSpectator}
+                                showReminder={reminderRoomId === roomId}
+                                canRemind={roomState.participants.some(p => p.id !== myClientId && !p.isSpectator && p.connected !== false)}
+                                onRemind={() => socket.send({ type: 'REQUEST_VOTE_REMINDER' })}
+                                onVotingChange={canVote => socket.send({ type: 'UPDATE_PARTICIPANT', isSpectator: !canVote })}
                                 onVote={choice => socket.send({ type: 'SUBMIT_INCLINED_VOTE', choice })}
                                 onReveal={() => socket.send({ type: 'REQUEST_REVEAL', itemId: 'TODO' })}
                                 onNextRound={() => socket.send({ type: 'REQUEST_NEXT_VOTE' })}

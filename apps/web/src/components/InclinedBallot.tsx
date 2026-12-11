@@ -21,12 +21,16 @@ interface Props {
     totalParticipants: number;
     isFacilitator: boolean;
     isSpectator: boolean;
+    showReminder: boolean;
+    canRemind: boolean;
+    onRemind: () => void;
+    onVotingChange: (canVote: boolean) => void;
     onVote: (choice: InclinedChoice) => void;
     onReveal: () => void;
     onNextRound: () => void;
 }
 
-export default function InclinedBallot({ ballot, totalParticipants, isFacilitator, isSpectator, onVote, onReveal, onNextRound }: Props) {
+export default function InclinedBallot({ ballot, totalParticipants, isFacilitator, isSpectator, showReminder, canRemind, onRemind, onVotingChange, onVote, onReveal, onNextRound }: Props) {
     const { voteCount = 0, ownVote, tally } = ballot ?? {};
 
     const totalVotes = tally ? tally.inclined + tally.notInclined : 0;
@@ -84,8 +88,18 @@ export default function InclinedBallot({ ballot, totalParticipants, isFacilitato
             ) : (
                 <>
                     <p role="status">{voteCount} of {totalParticipants} voted</p>
+                    {isFacilitator && (
+                        <label className="radio-label inclined-facilitator-option">
+                            <input
+                                type="checkbox"
+                                checked={!isSpectator}
+                                onChange={event => onVotingChange(event.target.checked)}
+                            />
+                            Include me in voting
+                        </label>
+                    )}
                     {!isSpectator && (
-                        <div className="card-grid justify-center inclined-vote-grid" role="group" aria-label="Your private vote">
+                        <div className={`card-grid justify-center inclined-vote-grid${showReminder && !ownVote ? ' inclined-vote-reminder' : ''}`} role="group" aria-label="Your private vote">
                             <VotingCard value="Inclined" isSelected={ownVote === 'inclined'} onClick={() => onVote('inclined')} />
                             <VotingCard value="Not inclined" isSelected={ownVote === 'notInclined'} onClick={() => onVote('notInclined')} />
                         </div>
@@ -99,6 +113,9 @@ export default function InclinedBallot({ ballot, totalParticipants, isFacilitato
                                 onClick={onReveal}
                             >
                                 Reveal tally
+                            </button>
+                            <button type="button" disabled={!canRemind || voteCount >= totalParticipants - Number(!isSpectator && !ownVote)} onClick={onRemind}>
+                                Remind to vote
                             </button>
                         </div>
                     )}

@@ -656,6 +656,34 @@ input[type="checkbox"] {
   background: var(--color-primary);
 }
 
+.inclined-facilitator-option {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 auto 1rem;
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  background: var(--color-pill-bg);
+}
+
+.inclined-facilitator-option:hover,
+.inclined-facilitator-option:focus-within {
+  background: var(--color-pill-hover);
+}
+
+.inclined-facilitator-option input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+
+.inclined-vote-reminder {
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
 .inclined-vote-grid + .room-actions-row {
   margin-top: 1rem;
 }

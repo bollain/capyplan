@@ -121,6 +121,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     LeaveRoomSchema,
     SubmitEstimateSchema,
     SubmitInclinedVoteSchema,
+    z.object({ type: z.literal('REQUEST_VOTE_REMINDER') }),
     RequestRevealSchema,
     RequestNextVoteSchema,
     UpdateRoomSettingsSchema,
@@ -173,6 +174,11 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     RoomSnapshotSchema,
     ErrorMessageSchema,
     RoomEventSchema,
+    z.object({
+        type: z.literal('VOTE_REMINDER'),
+        roomId: z.string(),
+        status: z.enum(['received', 'sent']),
+    }),
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

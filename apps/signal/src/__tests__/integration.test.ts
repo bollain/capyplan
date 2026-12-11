@@ -116,10 +116,23 @@ describe('Signal Server Integration', () => {
 
         try {
             await Promise.all([connect(host), connect(guest)]);
-            await join(host, 'host');
+            expect(await join(host, 'host')).toMatchObject({
+                state: { participants: [{ isSpectator: true }] },
+            });
             const hostRoster = receive(host);
             await join(guest, 'guest');
             await hostRoster;
+
+            const reminder = { type: 'REQUEST_VOTE_REMINDER' };
+            expect(await send(guest, reminder)).toMatchObject({ type: 'ERROR', code: 'FORBIDDEN' });
+            const guestReminder = receive(guest);
+            expect(await send(host, reminder)).toEqual({
+                type: 'VOTE_REMINDER', roomId: 'inclined-ballots', status: 'sent',
+            });
+            expect(await guestReminder).toEqual({
+                type: 'VOTE_REMINDER', roomId: 'inclined-ballots', status: 'received',
+            });
+            host.send(JSON.stringify(reminder));
 
             const hostProgress = receive(host);
             expect(await send(guest, { type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' }))
@@ -149,15 +162,22 @@ describe('Signal Server Integration', () => {
             const nextRound = await guestReset as RoomSnapshotMessage;
             expect(nextRound.state.inclined).toEqual({ voteCount: 0 });
 
+            const hostOptedIn = receive(guest);
+            await send(host, { type: 'UPDATE_PARTICIPANT', isSpectator: false });
+            await hostOptedIn;
             const hostVoted = receive(guest);
             await send(host, { type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' });
             await hostVoted;
+            const hostOptedOut = receive(guest);
+            expect(await send(host, { type: 'UPDATE_PARTICIPANT', isSpectator: true }))
+                .toMatchObject({ state: { inclined: { voteCount: 0 } } });
+            await hostOptedOut;
             const guestVoted = receive(host);
             await send(guest, { type: 'SUBMIT_INCLINED_VOTE', choice: 'inclined' });
             await guestVoted;
 
             expect(await send(host, reveal)).toMatchObject({
-                state: { inclined: { tally: { inclined: 2, notInclined: 0, unanimous: true } } },
+                state: { inclined: { tally: { inclined: 1, notInclined: 0, unanimous: true } } },
             });
         } finally {
             host.close();
